@@ -1,0 +1,26 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: student-service, namespace: student-mgmt }
+spec:
+  replicas: 1   # data is in memory, so keep 1
+  selector: { matchLabels: { app: student-service } }
+  template:
+    metadata: { labels: { app: student-service } }
+    spec:
+      # nodeSelector forces the pod onto the labelled node
+      nodeSelector:
+        dedicated: student
+      # toleration lets the pod pass that node's taint
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: student
+          effect: NoSchedule
+      containers:
+        - name: student-service
+          image: DOCKER_USER/student-service:IMAGE_TAG
+          ports: [{ containerPort: 3000 }]
+          readinessProbe: { httpGet: { path: /health, port: 3000 } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
