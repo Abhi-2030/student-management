@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: student-service, namespace: student-mgmt }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: student-service } }
+  template:
+    metadata: { labels: { app: student-service } }
+    spec:
+      # nodeSelector forces the pod onto the labelled node
+      nodeSelector:
+        dedicated: student
+      # toleration lets the pod pass that node's taint
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: student
+          effect: NoSchedule
+      containers:
+        - name: student-service
+          image: abhidevops10/student-service:v2
+          ports: [{ containerPort: 3000 }]
+          envFrom:
+            - secretRef: { name: rds-secret }
+          readinessProbe: { httpGet: { path: /health, port: 3000 } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
