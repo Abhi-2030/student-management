@@ -3,30 +3,30 @@ pipeline {
   environment {
     DOCKERHUB_USER = 'your-dockerhub-username'   // CHANGE
     IMAGE = "${DOCKERHUB_USER}/student-management:${BUILD_NUMBER}"
-    PATH  = "/mnt/build-tool/apache-maven-3.10.3/bin:${env.PATH}"        // CHANGE to your Maven bin folder
+    PATH  = "/mnt/build-tool/apache-maven-3.10.3/bin:${env.PATH}"
     NS    = 'student-management'
   }
   stages {
-    stage('Checkout') { steps { checkout scm } }
-
     stage('Build WAR + SonarQube') {
       steps {
-        withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
-          dir('student-management') {
-           sh 'mvn -B clean package'
-         }
+        dir('student-management') {
+          withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
+            sh 'mvn -B clean package'
+          }
         }
       }
     }
 
     stage('Build and push image') {
       steps {
-        withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'U', passwordVariable: 'P')]) {
-          sh '''
-            echo "$P" | docker login -u "$U" --password-stdin
-            docker build -t "$IMAGE" .
-            docker push "$IMAGE"
-          '''
+        dir('student-management') {
+          withCredentials([usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'U', passwordVariable: 'P')]) {
+            sh '''
+              echo "$P" | docker login -u "$U" --password-stdin
+              docker build -t "$IMAGE" .
+              docker push "$IMAGE"
+            '''
+          }
         }
       }
     }
@@ -50,20 +50,22 @@ pipeline {
 
     stage('Deploy') {
       steps {
-        withCredentials([usernamePassword(credentialsId: 'rds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASS')]) {
-          sh '''
-            kubectl apply -f k8s/01-namespace.yaml
-            kubectl create secret generic rds-secret -n $NS \
-              --from-literal=DB_USERNAME="$DB_USER" --from-literal=DB_PASSWORD="$DB_PASS" \
-              --dry-run=client -o yaml | kubectl apply -f -
-            sed -i "s|IMAGE_PLACEHOLDER|$IMAGE|" k8s/04-deployment.yaml
-            for f in 02-rds-configmap 04-deployment 05-service 06-ingress 07-monitoring; do
-              kubectl apply -f k8s/$f.yaml
-            done
-            kubectl rollout status deployment/student-app -n $NS --timeout=300s
-            kubectl get pods -n $NS -o wide
-            kubectl get ingress -n $NS
-          '''
+        dir('student-management') {
+          withCredentials([usernamePassword(credentialsId: 'rds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASS')]) {
+            sh '''
+              kubectl apply -f k8s/01-namespace.yaml
+              kubectl create secret generic rds-secret -n $NS \
+                --from-literal=DB_USERNAME="$DB_USER" --from-literal=DB_PASSWORD="$DB_PASS" \
+                --dry-run=client -o yaml | kubectl apply -f -
+              sed -i "s|IMAGE_PLACEHOLDER|$IMAGE|" k8s/04-deployment.yaml
+              for f in 02-rds-configmap 04-deployment 05-service 06-ingress 07-monitoring; do
+                kubectl apply -f k8s/$f.yaml
+              done
+              kubectl rollout status deployment/student-app -n $NS --timeout=300s
+              kubectl get pods -n $NS -o wide
+              kubectl get ingress -n $NS
+            '''
+          }
         }
       }
     }
