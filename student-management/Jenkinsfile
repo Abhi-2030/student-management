@@ -3,7 +3,7 @@ pipeline {
   environment {
     DOCKERHUB_USER = 'your-dockerhub-username'   // CHANGE
     IMAGE = "${DOCKERHUB_USER}/student-management:${BUILD_NUMBER}"
-    PATH  = "/opt/maven/bin:${env.PATH}"         // CHANGE to your Maven bin folder
+    PATH  = "/mnt/build-tool/apache-maven-3.10.3/bin:${env.PATH}"        // CHANGE to your Maven bin folder
     NS    = 'student-management'
   }
   stages {
