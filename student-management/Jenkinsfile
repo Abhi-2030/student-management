@@ -12,7 +12,9 @@ pipeline {
     stage('Build WAR + SonarQube') {
       steps {
         withCredentials([string(credentialsId: 'sonar-token', variable: 'SONAR_TOKEN')]) {
-          sh 'mvn -B clean package'
+          dir('student-management') {
+           sh 'mvn -B clean package'
+         }
         }
       }
     }
