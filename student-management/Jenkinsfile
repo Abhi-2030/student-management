@@ -3,12 +3,18 @@ pipeline {
   triggers { githubPush() }
   options { disableConcurrentBuilds() }
   parameters {
-    string(name: 'RDS_ENDPOINT', defaultValue: 'CHANGE-ME', description: 'RDS endpoint without port')
+    string(name: 'RDS_ENDPOINT', defaultValue: 'studentdb.cjaoqgumw8zq.ap-south-1.rds.amazonaws.com', description: 'RDS endpoint without port')
   }
   environment {
     NS = 'student-management'
   }
   stages {
+    stage('Pull code') {
+      steps {
+        checkout scm
+      }
+    }
+
     stage('Build image (with SonarQube) and push') {
       steps {
         dir('student-management') {
@@ -16,7 +22,7 @@ pipeline {
                            usernamePassword(credentialsId: 'dockerhub', usernameVariable: 'U', passwordVariable: 'P')]) {
             sh '''
               echo "$U/student-management:$BUILD_NUMBER" > image.txt
-              DOCKER_BUILDKIT=1 docker build --secret id=sonar_token,env=SONAR_TOKEN \\
+              DOCKER_BUILDKIT=1 docker build --secret id=sonar_token,env=SONAR_TOKEN \
                 --build-arg BUILD_ID="$BUILD_NUMBER" -t "$(cat image.txt)" .
               echo "$P" | docker login -u "$U" --password-stdin
               docker push "$(cat image.txt)"
