@@ -15,7 +15,7 @@
 
     <properties>
         <java.version>21</java.version>
-        <sonar.host.url>http://43.204.107.10:9000</sonar.host.url>
+        <sonar.host.url>http://172.31.8.13:9000</sonar.host.url>
         <sonar.qualitygate.wait>true</sonar.qualitygate.wait>
     </properties>
 
