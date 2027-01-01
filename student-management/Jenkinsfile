@@ -1,64 +1,70 @@
-// CI/CD for the Node.js API + nginx frontend
 pipeline {
   agent any
   options { disableConcurrentBuilds(); timestamps() }
   environment { NS = 'student-mgmt' }
 
   stages {
-    stage('Checkout') {
-      steps { checkout scm }
-    }
-    stage('Build images') {
+    stage('SonarQube') {
+      environment { SCANNER_HOME = tool 'sonar-scanner' }
       steps {
-        withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-          sh '''
-            docker build -t $DOCKER_USER/student-service:$BUILD_NUMBER student-service
-            docker build -t $DOCKER_USER/student-frontend:$BUILD_NUMBER frontend
-          '''
+        dir('student-management') {
+          withSonarQubeEnv('sonarqube') {
+            sh '''
+              $SCANNER_HOME/bin/sonar-scanner \
+                -Dsonar.projectKey=student-management \
+                -Dsonar.sources=student-service,frontend \
+                -Dsonar.exclusions=**/node_modules/**
+            '''
+          }
         }
       }
     }
-    stage('Test') {
+    stage('Quality Gate') {
       steps {
-        withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-          sh '''
-            docker run --rm $DOCKER_USER/student-service:$BUILD_NUMBER node --check server.js
-            docker run --rm $DOCKER_USER/student-service:$BUILD_NUMBER npm audit --omit=dev --audit-level=high
-          '''
+        timeout(time: 10, unit: 'MINUTES') {
+          waitForQualityGate abortPipeline: true
         }
       }
     }
-    stage('Push images') {
+    stage('Build, test, push') {
       steps {
-        withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-          sh '''
-            echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
-            docker push $DOCKER_USER/student-service:$BUILD_NUMBER
-            docker push $DOCKER_USER/student-frontend:$BUILD_NUMBER
-          '''
+        dir('student-management') {
+          withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
+            sh '''
+              docker build -t $DOCKER_USER/student-service:$BUILD_NUMBER student-service
+              docker build -t $DOCKER_USER/student-frontend:$BUILD_NUMBER frontend
+              docker run --rm $DOCKER_USER/student-service:$BUILD_NUMBER node --check server.js
+              docker run --rm $DOCKER_USER/student-service:$BUILD_NUMBER npm audit --omit=dev --audit-level=high
+              echo "$DOCKER_PASS" | docker login -u "$DOCKER_USER" --password-stdin
+              docker push $DOCKER_USER/student-service:$BUILD_NUMBER
+              docker push $DOCKER_USER/student-frontend:$BUILD_NUMBER
+            '''
+          }
         }
       }
     }
     stage('Deploy') {
       steps {
-        withCredentials([
-          file(credentialsId: 'kubeconfig', variable: 'KUBECONFIG'),
-          usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS'),
-          usernamePassword(credentialsId: 'rds-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')
-        ]) {
-          sh '''
-            rm -rf render && mkdir render
-            for f in k8s/*.yaml; do
-              sed -E "s#abhidevops10/student-(service|frontend):[A-Za-z0-9._-]+#$DOCKER_USER/student-\\1:$BUILD_NUMBER#" "$f" > "render/$(basename $f)"
-            done
-            kubectl apply -f render/00-namespace.yaml
-            kubectl create secret generic rds-secret -n $NS \
-              --from-literal=DB_USER="$DB_USER" --from-literal=DB_PASSWORD="$DB_PASSWORD" \
-              --dry-run=client -o yaml | kubectl apply -f -
-            kubectl apply -f render/
-            kubectl rollout status deployment/student-service -n $NS --timeout=180s
-            kubectl rollout status deployment/frontend -n $NS --timeout=180s
-          '''
+        dir('student-management') {
+          withCredentials([
+            usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS'),
+            usernamePassword(credentialsId: 'rds-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')
+          ]) {
+            sh '''
+              rm -rf render && mkdir render
+              for f in k8s/*.yaml; do
+                sed -E "s#abhidevops10/student-(service|frontend):[A-Za-z0-9._-]+#$DOCKER_USER/student-\\1:$BUILD_NUMBER#" "$f" > "render/$(basename $f)"
+              done
+              rm -f render/rds-secret.yaml render/ingress.yaml
+              kubectl apply -f render/00-namespace.yaml
+              kubectl create secret generic rds-secret -n $NS \
+                --from-literal=DB_USER="$DB_USER" --from-literal=DB_PASSWORD="$DB_PASSWORD" \
+                --dry-run=client -o yaml | kubectl apply -f -
+              kubectl apply -f render/
+              kubectl rollout status deployment/student-service -n $NS --timeout=180s
+              kubectl rollout status deployment/frontend -n $NS --timeout=180s
+            '''
+          }
         }
       }
     }
