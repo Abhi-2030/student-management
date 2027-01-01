@@ -1,0 +1,67 @@
+// CI/CD for the Spring Boot version. Set Jenkins "Script Path" to spring-version/Jenkinsfile
+pipeline {
+  agent any
+  options { disableConcurrentBuilds(); timestamps() }
+  parameters {
+    string(name: 'AWS_ACCOUNT_ID', defaultValue: '', description: '12-digit AWS account ID')
+    string(name: 'RDS_ENDPOINT', defaultValue: '', description: 'RDS host name')
+  }
+  environment {
+    NS = 'student-management'
+    REGION = 'ap-south-1'
+    REGISTRY = "${params.AWS_ACCOUNT_ID}.dkr.ecr.ap-south-1.amazonaws.com"
+  }
+  stages {
+    stage('Checkout') {
+      steps { checkout scm }
+    }
+    stage('Check source') {
+      steps { sh 'test -d spring-version/src/main/java || { echo "Java source is missing"; exit 1; }' }
+    }
+    stage('Build and test') {
+      steps { dir('spring-version') { sh 'mvn -B clean package' } }
+    }
+    stage('SonarQube') {
+      steps {
+        dir('spring-version') {
+          withSonarQubeEnv('sonarqube') {
+            sh 'mvn -B sonar:sonar -Dsonar.host.url=$SONAR_HOST_URL'
+          }
+        }
+      }
+    }
+    stage('Push image to ECR') {
+      steps {
+        dir('spring-version') {
+          sh '''
+            aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $REGISTRY
+            docker build -t $REGISTRY/student-management:$BUILD_NUMBER .
+            docker push $REGISTRY/student-management:$BUILD_NUMBER
+          '''
+        }
+      }
+    }
+    stage('Deploy') {
+      steps {
+        withCredentials([
+          file(credentialsId: 'kubeconfig', variable: 'KUBECONFIG'),
+          usernamePassword(credentialsId: 'rds-creds', usernameVariable: 'DB_USER', passwordVariable: 'DB_PASSWORD')
+        ]) {
+          sh '''
+            rm -rf render && mkdir render
+            for f in spring-version/k8s/*.yaml; do
+              sed -e "s#<ACCOUNT_ID>#$AWS_ACCOUNT_ID#" -e "s#<RDS_ENDPOINT>#$RDS_ENDPOINT#" \
+                  -e "s#student-management:v1#student-management:$BUILD_NUMBER#" "$f" > "render/$(basename $f)"
+            done
+            kubectl apply -f render/01-namespace.yaml
+            kubectl create secret generic rds-secret -n $NS \
+              --from-literal=DB_USERNAME="$DB_USER" --from-literal=DB_PASSWORD="$DB_PASSWORD" \
+              --dry-run=client -o yaml | kubectl apply -f -
+            kubectl apply -f render/
+            kubectl rollout status deployment/student-app -n $NS --timeout=300s
+          '''
+        }
+      }
+    }
+  }
+}
